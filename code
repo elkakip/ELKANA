@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Virtual Game Scoreboard</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--muted:#94a3b8;--accent:#06b6d4;--accent-2:#7c3aed;--danger:#ef4444;--glass: rgba(255,255,255,0.03)}
+    body{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial; background:linear-gradient(180deg,#071023 0%, #081426 100%); color:#e6eef8; margin:0; padding:28px; -webkit-font-smoothing:antialiased}
+    .app{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:360px 1fr;gap:20px}
+    .card{background:var(--card);padding:16px;border-radius:10px;box-shadow:0 6px 22px rgba(2,6,23,0.6);border:1px solid rgba(255,255,255,0.03)}
+    h1{font-size:18px;margin:0 0 12px}
+    label{display:block;font-size:12px;color:var(--muted);margin-top:8px}
+    input[type="text"], input[type="number"], select{width:100%;padding:8px 10px;margin-top:6px;border-radius:8px;background:var(--glass);border:1px solid rgba(255,255,255,0.04);color:inherit}
+    button{margin-top:10px;background:linear-gradient(90deg,var(--accent),var(--accent-2));border:0;padding:8px 12px;border-radius:8px;color:#021827;font-weight:600;cursor:pointer}
+    .muted{color:var(--muted);font-size:13px}
+    table{width:100%;border-collapse:collapse;margin-top:12px}
+    th,td{padding:8px 6px;text-align:left;border-bottom:1px dashed rgba(255,255,255,0.03);font-size:14px}
+    th{color:var(--muted);font-weight:600;font-size:12px}
+    .small{font-size:13px;color:var(--muted)}
+    .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    .btn-ghost{background:transparent;border:1px solid rgba(255,255,255,0.04);color:var(--muted);padding:6px 8px;border-radius:8px;cursor:pointer}
+    .btn-danger{background:linear-gradient(90deg,#ff7a7a,#ef4444);color:#fff;border:0;padding:6px 8px;border-radius:8px;cursor:pointer}
+    .leaderboard-row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px;border-radius:8px}
+    .rank{width:36px;height:36px;border-radius:8px;background:linear-gradient(90deg,#0f1724,#061023);display:inline-grid;place-items:center;font-weight:700}
+    .empty{color:var(--muted);text-align:center;padding:24px;border-radius:8px;background:rgba(255,255,255,0.02)}
+    .history{max-height:280px;overflow:auto;margin-top:10px;border-radius:8px;padding:8px;background:rgba(255,255,255,0.01)}
+    .flex{display:flex;gap:8px;align-items:center}
+    .chip{padding:4px 8px;border-radius:999px;background:rgba(255,255,255,0.03);font-size:13px}
+    footer{margin-top:18px;color:var(--muted);font-size:13px;text-align:center}
+    @media (max-width:880px){.app{grid-template-columns:1fr; padding:12px} .card{padding:12px}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- LEFT: Controls -->
+    <div class="card">
+      <h1>Game Manager</h1>
+      <div class="muted">Add participants and record scores. Data is stored locally (browser).</div>
+
+      <form id="addParticipantForm" onsubmit="return false;">
+        <label for="participantName">Participant name</label>
+        <input id="participantName" type="text" placeholder="e.g. Alex" required />
+        <label for="participantTag">Tag / team (optional)</label>
+        <input id="participantTag" type="text" placeholder="e.g. Team A" />
+        <button id="addParticipantBtn" class="btn">Add participant</button>
+      </form>
+
+      <hr style="border:none;height:12px">
+
+      <h1 style="margin-top:0">Record Score</h1>
+      <form id="recordScoreForm" onsubmit="return false;">
+        <label for="selectParticipant">Participant</label>
+        <select id="selectParticipant"></select>
+
+        <label for="scoreValue">Score / Marks (numbers only)</label>
+        <input id="scoreValue" type="number" placeholder="e.g. 250" required />
+
+        <label for="roundName">Round / Notes (optional)</label>
+        <input id="roundName" type="text" placeholder="e.g. Round 1, Speed run" />
+
+        <div style="display:flex;gap:8px">
+          <button id="recordScoreBtn" class="btn">Record score</button>
+          <button id="undoLastBtn" type="button" class="btn-ghost">Undo last</button>
+        </div>
+      </form>
+
+      <hr style="border:none;height:12px">
+
+      <div class="controls">
+        <button id="exportCsvBtn" class="btn-ghost">Export CSV</button>
+        <button id="importCsvBtn" class="btn-ghost">Import CSV</button>
+        <input id="importFile" type="file" accept=".csv" style="display:none" />
+        <button id="clearAllBtn" class="btn-ghost">Clear all</button>
+      </div>
+
+      <footer>
+        Tip: open browser devtools Application → Local Storage to backup or copy data.
+      </footer>
+    </div>
+
+    <!-- RIGHT: Leaderboard + History -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h1 style="margin:0">Leaderboard</h1>
+        <div class="small">Sorted by total score</div>
+      </div>
+
+      <div id="leaderboard" style="margin-top:12px"></div>
+
+      <h1 style="margin-top:18px">Participants</h1>
+      <div id="participantsList"></div>
+
+      <h1 style="margin-top:18px">Score History</h1>
+      <div id="history" class="history"></div>
+    </div>
+  </div>
+
+  <script>
+    // Basic localStorage-backed manager for participants and scores.
+    // Structure:
+    // participants = [
+    //   { id, name, tag, total, scores: [{id, round, value, ts}] }
+    // ]
+    const STORAGE_KEY = 'virtualGame:participants:v1';
+
+    // Utilities
+    const $ = id => document.getElementById(id);
+    const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+
+    function load() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        console.error('load error', e);
+        return [];
+      }
+    }
+    function save(data) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      renderAll();
+    }
+
+    // CRUD
+    function addParticipant(name, tag='') {
+      if (!name || !name.trim()) return;
+      const parts = load();
+      parts.push({ id: uid(), name: name.trim(), tag: tag.trim(), total: 0, scores: [] });
+      save(parts);
+    }
+    function deleteParticipant(id) {
+      let parts = load();
+      parts = parts.filter(p => p.id !== id);
+      save(parts);
+    }
+    function recordScore(participantId, value, round='') {
+      const parts = load();
+      const p = parts.find(x => x.id === participantId);
+      if (!p) return;
+      const scoreObj = { id: uid(), round: round ? round.trim() : '', value: Number(value), ts: new Date().toISOString() };
+      p.scores.push(scoreObj);
+      p.total = (p.total || 0) + Number(value);
+      save(parts);
+    }
+    function undoLast() {
+      const parts = load();
+      // find most recent score across all participants
+      let latest = null;
+      parts.forEach(p => {
+        p.scores.forEach(s => {
+          if (!latest || s.ts > latest.ts) {
+            latest = { participant: p, score: s };
+          }
+        });
+      });
+      if (!latest) { alert('No scores to undo'); return; }
+      // remove it
+      const p = parts.find(x => x.id === latest.participant.id);
+      if (!p) return;
+      p.scores = p.scores.filter(s => s.id !== latest.score.id);
+      p.total = Math.max(0, (p.total || 0) - Number(latest.score.value));
+      save(parts);
+    }
+
+    // Rendering
+    function renderAll() {
+      renderParticipantSelect();
+      renderLeaderboard();
+      renderParticipantsTable();
+      renderHistory();
+    }
+
+    function renderParticipantSelect() {
+      const sel = $('selectParticipant');
+      const parts = load();
+      sel.innerHTML = '';
+      if (parts.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.innerText = 'No participants yet';
+        sel.appendChild(opt);
+        sel.disabled = true;
+      } else {
+        sel.disabled = false;
+        parts.forEach(p => {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          opt.innerText = p.name + (p.tag ? ' — ' + p.tag : '');
+          sel.appendChild(opt);
+        });
+      }
+    }
+
+    function renderLeaderboard() {
+      const el = $('leaderboard');
+      const parts = load().slice().sort((a,b) => b.total - a.total);
+      if (parts.length === 0) {
+        el.innerHTML = '<div class="empty">No participants yet. Add one from the left.</div>';
+        return;
+      }
+      el.innerHTML = '';
+      parts.forEach((p, i) => {
+        const row = document.createElement('div');
+        row.className = 'leaderboard-row';
+        row.innerHTML = `
+          <div style="display:flex;align-items:center;gap:10px">
+            <div class="rank">${i+1}</div>
+            <div>
+              <div style="font-weight:700">${escapeHtml(p.name)} ${p.tag ? '<span class="chip">'+escapeHtml(p.tag)+'</span>' : ''}</div>
+              <div class="small">${p.scores.length} score(s)</div>
+            </div>
+          </div>
+          <div style="text-align:right">
+            <div style="font-weight:800;font-size:18px">${p.total}</div>
+            <div class="small">total</div>
+          </div>
+        `;
+        el.appendChild(row);
+      });
+    }
+
+    function renderParticipantsTable() {
+      const el = $('participantsList');
+      const parts = load();
+      if (parts.length === 0) {
+        el.innerHTML = '<div class="empty">No participants added yet.</div>';
+        return;
+      }
+      let html = `<table><thead><tr><th>Participant</th><th class="small">Total</th><th class="small">Actions</th></tr></thead><tbody>`;
+      parts.forEach(p => {
+        html += `<tr>
+          <td><strong>${escapeHtml(p.name)}</strong> <div class="small">${escapeHtml(p.tag)}</div></td>
+          <td>${p.total}</td>
+          <td>
+            <button class="btn-ghost" onclick="promptEdit('${p.id}')">Edit</button>
+            <button class="btn-danger" onclick="confirmDelete('${p.id}')">Delete</button>
+          </td>
+        </tr>`;
+      });
+      html += `</tbody></table>`;
+      el.innerHTML = html;
+    }
+
+    function renderHistory() {
+      const el = $('history');
+      const parts = load();
+      const allScores = [];
+      parts.forEach(p => {
+        p.scores.forEach(s => allScores.push({ participantName: p.name, participantTag: p.tag, ...s }));
+      });
+      allScores.sort((a,b) => b.ts.localeCompare(a.ts)); // newest first
+      if (allScores.length === 0) {
+        el.innerHTML = '<div class="small">No scores recorded yet.</div>';
+        return;
+      }
+      el.innerHTML = '';
+      allScores.slice(0,200).forEach(s => {
+        const d = new Date(s.ts);
+        const row = document.createElement('div');
+        row.style.padding = '8px';
+        row.style.borderBottom = '1px dashed rgba(255,255,255,0.02)';
+        row.innerHTML = `
+          <div style="display:flex;justify-content:space-between;gap:8px">
+            <div>
+              <div><strong>${escapeHtml(s.participantName)}</strong> ${s.participantTag ? '<span class="chip">'+escapeHtml(s.participantTag)+'</span>' : ''}</div>
+              <div class="small">${s.round ? escapeHtml(s.round) : '<em class="small">no round</em>'}</div>
+            </div>
+            <div style="text-align:right">
+              <div style="font-weight:700">${s.value}</div>
+              <div class="small">${d.toLocaleString()}</div>
+            </div>
+          </div>
+        `;
+        el.appendChild(row);
+      });
+    }
+
+    // Helpers for UI interactions
+    function escapeHtml(str='') {
+      return String(str).replace(/[&<>"']/g, function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]});
+    }
+
+    // Buttons and forms
+    document.getElementById('addParticipantBtn').addEventListener('click', () => {
+      const name = $('participantName').value;
+      const tag = $('participantTag').value;
+      if (!name.trim()) { alert('Enter participant name'); return; }
+      addParticipant(name, tag);
+      $('participantName').value = '';
+      $('participantTag').value = '';
+    });
+
+    document.getElementById('recordScoreBtn').addEventListener('click', () => {
+      const pid = $('selectParticipant').value;
+      const val = $('scoreValue').value;
+      const round = $('roundName').value;
+      if (!pid) { alert('Select a participant'); return; }
+      if (val === '' || isNaN(Number(val))) { alert('Enter a numeric score'); return; }
+      recordScore(pid, Number(val), round);
+      $('scoreValue').value = '';
+      $('roundName').value = '';
+    });
+
+    document.getElementById('undoLastBtn').addEventListener('click', () => {
+      if (!confirm('Undo the most recent recorded score?')) return;
+      undoLast();
+    });
+
+    window.confirmDelete = function(id) {
+      if (!confirm('Delete participant and all their scores? This cannot be undone.')) return;
+      deleteParticipant(id);
+    };
+
+    window.promptEdit = function(id) {
+      const parts = load();
+      const p = parts.find(x => x.id === id);
+      if (!p) return;
+      const newName = prompt('Participant name', p.name);
+      if (newName === null) return;
+      const newTag = prompt('Tag / Team (optional)', p.tag);
+      p.name = newName.trim() || p.name;
+      p.tag = (newTag === null) ? p.tag : newTag.trim();
+      save(parts);
+    };
+
+    // Export CSV (participants and history)
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      const parts = load();
+      if (parts.length === 0) { alert('No data to export'); return; }
+      // Two CSVs in one file separated by a header line
+      let csv = 'participants:id,name,tag,total\\n';
+      parts.forEach(p => {
+        csv += `${quote(p.id)},${quote(p.name)},${quote(p.tag)},${p.total}\\n`;
+      });
+      csv += '\\nscore_history:participant_id,participant_name,participant_tag,score_id,round,value,timestamp\\n';
+      parts.forEach(p => {
+        p.scores.forEach(s => {
+          csv += `${quote(p.id)},${quote(p.name)},${quote(p.tag)},${quote(s.id)},${quote(s.round)},${s.value},${quote(s.ts)}\\n`;
+        });
+      });
+      downloadText(csv, 'game-export.csv');
+    });
+
+    function quote(v){ return '"' + String(v).replace(/"/g,'""') + '"'; }
+    function downloadText(text, filename) {
+      const blob = new Blob([text], {type: 'text/csv'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+      setTimeout(()=>{ URL.revokeObjectURL(url); a.remove(); }, 2000);
+    }
+
+    // Import CSV basic (accepts format created by export)
+    document.getElementById('importCsvBtn').addEventListener('click', () => {
+      $('importFile').click();
+    });
+    document.getElementById('importFile').addEventListener('change', (ev) => {
+      const f = ev.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const text = e.target.result;
+          parseImportCsv(text);
+        } catch (err) {
+          alert('Failed to import: ' + err.message);
+        } finally {
+          $('importFile').value = '';
+        }
+      };
+      reader.readAsText(f);
+    });
+
+    function parseImportCsv(text) {
+      // Very simple parser for the export format used above.
+      // We'll parse lines and detect header blocks "participants:" and "score_history:"
+      const lines = text.split(/\\r?\\n/).map(l => l.trim());
+      let mode = null;
+      const participantsMap = {};
+      for (let raw of lines) {
+        if (!raw) continue;
+        if (raw.startsWith('participants:')) { mode = 'participants'; continue; }
+        if (raw.startsWith('score_history:')) { mode = 'scores'; continue; }
+        if (!mode) continue;
+        // naive CSV split: handle quoted commas
+        const cols = parseCsvLine(raw);
+        if (mode === 'participants') {
+          // columns: id,name,tag,total
+          const [id,name,tag,total] = cols;
+          participantsMap[id] = { id, name: unquote(name), tag: unquote(tag), total: Number(total) || 0, scores: [] };
+        } else if (mode === 'scores') {
+          // participant_id,participant_name,participant_tag,score_id,round,value,timestamp
+          const [pid, pname, ptag, sid, round, value, ts] = cols;
+          if (!participantsMap[pid]) {
+            // create a participant placeholder
+            participantsMap[pid] = { id: pid, name: unquote(pname)||'Unknown', tag: unquote(ptag)||'', total: 0, scores: [] };
+          }
+          participantsMap[pid].scores.push({ id: sid, round: unquote(round), value: Number(value)||0, ts: unquote(ts) });
+        }
+      }
+      const merged = Object.values(participantsMap);
+      if (merged.length === 0) { alert('No participants found in file'); return; }
+      // Save merged (overwrite)
+      if (!confirm('Import will replace current data. Continue?')) return;
+      save(merged);
+      alert('Import complete.');
+    }
+
+    function parseCsvLine(line) {
+      const res = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i=0;i<line.length;i++){
+        const ch = line[i];
+        if (inQuotes) {
+          if (ch === '"') {
+            if (line[i+1] === '"') { cur += '"'; i++; } else inQuotes = false;
+          } else cur += ch;
+        } else {
+          if (ch === ',') { res.push(cur); cur = ''; }
+          else if (ch === '"') { inQuotes = true; }
+          else cur += ch;
+        }
+      }
+      res.push(cur);
+      return res;
+    }
+    function unquote(s){ if (!s) return s; return s.replace(/^"(.*)"$/,'$1'); }
+
+    // Clear all
+    document.getElementById('clearAllBtn').addEventListener('click', () => {
+      if (!confirm('Clear all participants and scores? This cannot be undone.')) return;
+      localStorage.removeItem(STORAGE_KEY);
+      renderAll();
+    });
+
+    // Init
+    renderAll();
+
+    // Friendly auto-save example: save beforeunload
+    window.addEventListener('beforeunload', () => {
+      // nothing to do — we always save on mutations
+    });
+
+    // Seed example (uncomment to prepopulate for demo)
+    // if (load().length === 0) {
+    //   addParticipant('Alice','Red');
+    //   addParticipant('Bob','Blue');
+    //   recordScore(load()[0].id, 150, 'Round 1');
+    //   recordScore(load()[1].id, 200, 'Round 1');
+    // }
+
+  </script>
+</body>
+</html>
